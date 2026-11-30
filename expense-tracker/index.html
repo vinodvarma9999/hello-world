@@ -59,17 +59,7 @@
 
         <div class="card gold-card" id="goldCard" hidden>
           <div class="row-between gold-head"><h2 id="goldTitle">🪙 Gold rate</h2>
-            <div class="gold-btns"><button type="button" class="btn ghost small-btn" id="goldEnterBtn">✎ Enter rate</button>
-            <button type="button" class="btn ghost small-btn" id="goldRefresh">↻ Fetch rate</button></div></div>
-          <form class="gold-form" id="goldForm" hidden>
-            <p class="muted small">Type the rate from your jeweller's board or newspaper for <b id="goldCityLabel">Hyderabad</b>, per gram. It stays on this phone.</p>
-            <div class="gold-form-grid">
-              <label>Date<input type="date" id="goldDate" required></label>
-              <label>22K per gram<input type="number" inputmode="decimal" min="1" step="any" id="gold22" placeholder="e.g. 11000" required></label>
-              <label>24K per gram <span class="muted">(optional)</span><input type="number" inputmode="decimal" min="1" step="any" id="gold24" placeholder="e.g. 12000"></label>
-            </div>
-            <div class="field-row"><button type="button" class="btn ghost" id="goldCancel">Cancel</button><button type="submit" class="btn grow">Save rate</button></div>
-          </form>
+            <div class="gold-btns"><button type="button" class="btn ghost small-btn" id="goldRefresh">↻ Fetch rate</button></div></div>
           <div id="goldBody"></div>
         </div>
 
@@ -233,9 +223,7 @@
           <h2>Gold rate</h2>
           <label class="check-row"><input type="checkbox" id="showGold"> Show today's and yesterday's gold rate on the dashboard</label>
           <div class="field-row"><label class="muted small" for="goldCityInput" style="flex:none">City</label><input type="text" id="goldCityInput" maxlength="30" placeholder="Hyderabad"></div>
-          <p class="muted small" id="goldCalNote"></p>
-          <p class="muted small"><b>Entered rates</b> are exact and never leave the phone. <b>Approx.</b> rates use the international price, matched to your city using your latest entry.</p>
-          <button type="button" class="btn ghost danger small-btn" id="goldResetCal">Clear entered rates</button>
+          <p class="muted small">The rate shown is approximate: international price + 6% import duty + 3% GST.</p>
           <p class="muted small">Spendly downloads the international rate from cdn.jsdelivr.net (a free public dataset) <b>only when you tap Fetch rate</b>. It's download-only: just the date is requested, with no cookies and without your app's address. Nothing is sent back, and none of your expenses ever leave the phone.</p>
         </div>
         <div class="card">
