@@ -2,7 +2,7 @@
 
 /* ---------- Storage ---------- */
 const STORE_KEY = 'spendly.v1';
-const APP_VERSION = 10; // keep in step with VERSION in sw.js
+const APP_VERSION = 11; // keep in step with VERSION in sw.js
 
 const DEFAULT_CATEGORIES = [
   { id: 'food', name: 'Food', emoji: '🍔', color: '#f97316' },
@@ -41,7 +41,7 @@ function guessCurrency() {
 
 const DEFAULT_STATE = () => ({
   transactions: [], categories: defaultCategories(), budget: 0, catBudgets: {},
-  merchantMap: {}, merchantSub: {}, showGold: true, goldCity: 'Hyderabad', importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
+  merchantMap: {}, merchantSub: {}, showGold: true, goldCity: 'Hyderabad', goldDuty: 15, goldGst: true, importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
 });
 
 /* Cleans stored or restored data so a damaged or hand-edited file can't break the app. */
@@ -75,6 +75,9 @@ function normalize(s) {
     merchantMap: s.merchantMap && typeof s.merchantMap === 'object' ? s.merchantMap : {},
     merchantSub: s.merchantSub && typeof s.merchantSub === 'object' ? s.merchantSub : {},
     showGold: s.showGold !== false,
+    // India's gold import duty: 15% (10% basic customs + 5% AIDC) since 13 May 2026. Editable.
+    goldDuty: Number.isFinite(Number(s.goldDuty)) && Number(s.goldDuty) >= 0 && Number(s.goldDuty) <= 50 ? Number(s.goldDuty) : 15,
+    goldGst: s.goldGst !== false,
     goldCity: typeof s.goldCity === 'string' && s.goldCity.trim() ? s.goldCity.trim().slice(0, 30) : 'Hyderabad',
     importedKeys: Array.isArray(s.importedKeys) ? s.importedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     dismissedKeys: Array.isArray(s.dismissedKeys) ? s.dismissedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
@@ -362,13 +365,13 @@ async function loadGold() {
 }
 
 /*
- * City (e.g. Hyderabad) rate, approximate: the international price plus 6% import duty and 3% GST,
- * which is how Indian retail gold rates are built up. Shown for the two latest published days.
+ * City (e.g. Hyderabad) rate, approximate: the international price plus India's import duty
+ * (editable, 15% by default) and, optionally, 3% GST. Shown for the two latest published days.
  */
-const GOLD_FACTOR = 1.06 * 1.03;
 const inINR = () => state.currency === 'INR';
+const goldFactor = () => (1 + state.goldDuty / 100) * (state.goldGst ? 1.03 : 1);
 function goldDay(d) {
-  const k24 = (d.perOz / TROY_OUNCE_G) * (inINR() ? GOLD_FACTOR : 1);
+  const k24 = (d.perOz / TROY_OUNCE_G) * (inINR() ? goldFactor() : 1);
   return { date: d.date, k24, k22: (k24 * 22) / 24 };
 }
 function goldSummary() {
@@ -401,7 +404,7 @@ function renderGold() {
   const change = !g.y ? '' : Math.abs(g.diff) < 0.5 ? `<div class="gold-change">● About the same as ${fmtDay(g.y.date)}</div>`
     : `<div class="gold-change ${g.diff > 0 ? 'up' : 'down'}">${g.diff > 0 ? '▲' : '▼'} ${r(Math.abs(g.diff))} per gram for 22K (${Math.abs(g.pct).toFixed(2)}%) vs ${fmtDay(g.y.date)}</div>`;
   const how = inINR()
-    ? `<b>Approximate</b> ${esc(city)} rate: international gold price + 6% import duty + 3% GST, before making charges. Jewellers' board rates can differ a little. The price is published once a day, so in the morning the latest is usually yesterday's.`
+    ? `<b>Approximate</b> ${esc(city)} rate: international gold price + ${state.goldDuty}% import duty${state.goldGst ? ' + 3% GST' : ' (without GST)'}, before making charges. Websites and jewellers differ a little. The price is published once a day, so in the morning the latest is usually yesterday's.`
     : `International gold price converted to ${esc(state.currency)}, published once a day.`;
   $('#goldBody').innerHTML = `
     <div class="gold-grid">
@@ -706,6 +709,8 @@ function renderSettings() {
     : '';
   $('#showGold').checked = state.showGold;
   $('#goldCityInput').value = state.goldCity;
+  $('#goldDutyInput').value = state.goldDuty;
+  $('#goldGstInput').checked = state.goldGst;
 
   $('#appVersion').textContent = `Spendly version ${APP_VERSION}`;
   $('#lastBackup').textContent = state.lastBackupAt
@@ -989,6 +994,13 @@ $('#goldCityInput').addEventListener('change', (e) => {
   state.goldCity = e.target.value.trim().slice(0, 30) || 'Hyderabad';
   save(); renderAll();
 });
+$('#goldDutyInput').addEventListener('change', (e) => {
+  const v = parseFloat(e.target.value);
+  if (!(v >= 0 && v <= 50)) { toast('Enter a duty between 0 and 50%'); e.target.value = state.goldDuty; return; }
+  state.goldDuty = Math.round(v * 100) / 100;
+  save(); renderAll(); toast(`Import duty set to ${state.goldDuty}%`);
+});
+$('#goldGstInput').onchange = (e) => { state.goldGst = e.target.checked; save(); renderAll(); };
 $('#showGold').onchange = (e) => {
   state.showGold = e.target.checked;
   save(); renderAll();
