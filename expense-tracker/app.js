@@ -2,7 +2,7 @@
 
 /* ---------- Storage ---------- */
 const STORE_KEY = 'spendly.v1';
-const APP_VERSION = 8; // keep in step with VERSION in sw.js
+const APP_VERSION = 9; // keep in step with VERSION in sw.js
 
 const DEFAULT_CATEGORIES = [
   { id: 'food', name: 'Food', emoji: '🍔', color: '#f97316' },
@@ -41,7 +41,7 @@ function guessCurrency() {
 
 const DEFAULT_STATE = () => ({
   transactions: [], categories: defaultCategories(), budget: 0, catBudgets: {},
-  merchantMap: {}, merchantSub: {}, importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
+  merchantMap: {}, merchantSub: {}, showGold: true, importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
 });
 
 /* Cleans stored or restored data so a damaged or hand-edited file can't break the app. */
@@ -74,6 +74,7 @@ function normalize(s) {
     catBudgets: s.catBudgets && typeof s.catBudgets === 'object' ? s.catBudgets : {},
     merchantMap: s.merchantMap && typeof s.merchantMap === 'object' ? s.merchantMap : {},
     merchantSub: s.merchantSub && typeof s.merchantSub === 'object' ? s.merchantSub : {},
+    showGold: s.showGold !== false,
     importedKeys: Array.isArray(s.importedKeys) ? s.importedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     dismissedKeys: Array.isArray(s.dismissedKeys) ? s.dismissedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     lastImportAt: Number(s.lastImportAt) || 0,
@@ -309,7 +310,92 @@ function renderDashboard() {
   renderTicker(st);
   renderTrends();
   renderPayees();
+  renderGold();
 }
+
+/* ---------- Gold rate ---------- */
+// Daily gold (XAU) price from the free fawazahmed0 currency-api, served via jsDelivr.
+// Each day is a separate, permanent file, so "today" and "the day before" are both real data.
+// Only the date and currency are requested; nothing about the user is sent.
+const GOLD_KEY = 'spendly.gold.v1';
+const TROY_OUNCE_G = 31.1034768;
+const goldUrls = (date) => [
+  `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${date}/v1/currencies/xau.min.json`,
+  `https://${date}.currency-api.pages.dev/v1/currencies/xau.min.json`, // the project's backup host
+];
+let gold = null;      // { fetchedAt, cur, days: [{ date, perOz }] } newest first
+let goldStatus = '';  // '', 'loading' or 'error'
+try { gold = JSON.parse(localStorage.getItem(GOLD_KEY) || 'null'); } catch (e) { gold = null; }
+
+async function fetchGoldDay(date) {
+  for (const url of goldUrls(date)) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return await r.json();
+      if (r.status === 404) return null; // that day isn't published (yet)
+    } catch (e) { /* try the backup host */ }
+  }
+  return null;
+}
+
+async function loadGold(force) {
+  if (!state.showGold || goldStatus === 'loading') return;
+  const cur = state.currency.toLowerCase();
+  const fresh = gold && gold.cur === cur && gold.days.length >= 2 && Date.now() - gold.fetchedAt < 3 * 36e5;
+  if (fresh && !force) return;
+  goldStatus = 'loading'; renderGold();
+  const days = [];
+  // The newest file may still be yesterday's (it is published once a day), so walk back.
+  for (let i = 0; i < 8 && days.length < 2; i++) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const j = await fetchGoldDay(isoDate(d));
+    const v = j && j.xau && Number(j.xau[cur]);
+    if (v > 0 && /^\d{4}-\d{2}-\d{2}$/.test(j.date) && !days.some((x) => x.date === j.date)) days.push({ date: j.date, perOz: v });
+  }
+  if (days.length) {
+    gold = { fetchedAt: Date.now(), cur, days };
+    try { localStorage.setItem(GOLD_KEY, JSON.stringify(gold)); } catch (e) { /* keep in memory only */ }
+    goldStatus = '';
+  } else goldStatus = 'error';
+  renderDashboard();
+}
+
+function goldSummary() {
+  if (!state.showGold || !gold || gold.cur !== state.currency.toLowerCase() || !gold.days.length) return null;
+  const [t, y] = gold.days;
+  const t24 = t.perOz / TROY_OUNCE_G, y24 = y ? y.perOz / TROY_OUNCE_G : 0;
+  return { t, y, t24, y24, diff: y ? t24 - y24 : 0, pct: y ? ((t24 - y24) / y24) * 100 : 0 };
+}
+
+function renderGold() {
+  const card = $('#goldCard');
+  card.hidden = !state.showGold;
+  if (!state.showGold) return;
+  const g = goldSummary();
+  if (!g) {
+    $('#goldBody').innerHTML = `<p class="muted small">${goldStatus === 'error'
+      ? 'Couldn\'t load the gold rate. Check your internet connection, then tap ↻.' : 'Loading gold rate…'}</p>`;
+    return;
+  }
+  const yest = isoDate(new Date(Date.now() - 864e5));
+  const label = (d) => d.date === todayISO() ? 'Today' : d.date === yest ? 'Yesterday' : 'Previous day';
+  const r = (v) => money(Math.round(v));
+  const row = (d, v24) => `<span class="gl">${d.date === g.t.date && d.date !== todayISO() && d.date !== yest ? 'Latest' : label(d)}<small>${fmtDay(d.date)}</small></span>
+    <span>${r(v24)}</span><span>${r(v24 * 22 / 24)}</span><span>${r(v24 * 10)}</span>`;
+  const change = g.y
+    ? `<div class="gold-change ${g.diff > 0 ? 'up' : g.diff < 0 ? 'down' : ''}">${g.diff > 0 ? '▲' : g.diff < 0 ? '▼' : '●'} ${r(Math.abs(g.diff))} per gram (${Math.abs(g.pct).toFixed(2)}%) vs ${fmtDay(g.y.date)}</div>` : '';
+  const india = state.currency === 'INR'
+    ? ` Jewellers in India charge more: with 6% import duty and 3% GST, 24K comes to about <b>${r(g.t24 * 1.06 * 1.03)}/g</b>, before making charges.` : '';
+  $('#goldBody').innerHTML = `
+    <div class="gold-grid">
+      <span></span><span class="gh">24K / g</span><span class="gh">22K / g</span><span class="gh">24K / 10 g</span>
+      ${row(g.t, g.t24)}
+      ${g.y ? row(g.y, g.y24) : ''}
+    </div>
+    ${change}
+    <p class="muted small">International gold price converted to ${esc(state.currency)}, updated once a day.${india}</p>`;
+}
+$('#goldRefresh').onclick = () => loadGold(true);
 
 /* ---------- Budget alerts & scrolling messages ---------- */
 const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
@@ -405,6 +491,8 @@ function tickerMessages(st) {
         : `🎉 ${better.c.name} is ${Math.round((1 - better.cur / better.prev) * 100)}% lower than last month${st.current ? ' so far' : ''}` });
     }
   }
+  const g = goldSummary();
+  if (g) msgs.push({ go: 'gold', level: g.diff > 0 ? '' : 'good', text: `🪙 Gold 24K: ${money(Math.round(g.t24))}/g${g.y ? ` (${g.diff >= 0 ? '▲' : '▼'} ${Math.abs(g.pct).toFixed(2)}% vs previous day)` : ''}` });
   const since = state.lastBackupAt ? Math.floor((Date.now() - state.lastBackupAt) / 864e5) : null;
   if (state.transactions.length >= 5 && (since === null || since >= 30)) {
     msgs.push({ go: 'backup', text: since === null ? '💾 No backup yet. Tap to back up' : `💾 Last backup ${since} days ago. Tap to back up` });
@@ -449,6 +537,7 @@ $('#ticker').addEventListener('click', (e) => {
   if (m.go === 'budgets') showBudgets();
   else if (m.go === 'payees') { payeeRange = 'month'; setDash('payees'); }
   else if (m.go === 'backup') backup();
+  else if (m.go === 'gold') $('#goldCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
   else if (m.go.startsWith('tx:')) openSheet(state.transactions.find((t) => t.id === m.go.slice(3)));
 });
 
@@ -593,6 +682,7 @@ function renderSettings() {
   $('#lastImport').textContent = state.lastImportAt
     ? 'Last inbox import: ' + new Date(state.lastImportAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
     : '';
+  $('#showGold').checked = state.showGold;
   $('#appVersion').textContent = `Spendly version ${APP_VERSION}`;
   $('#lastBackup').textContent = state.lastBackupAt
     ? 'Last backup: ' + new Date(state.lastBackupAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
@@ -763,22 +853,6 @@ function showSmsBox(text) {
   if (text != null) $('#smsText').value = text;
 }
 
-async function pasteSms() {
-  openSheet(null);
-  let text = '';
-  try { text = navigator.clipboard && navigator.clipboard.readText ? await navigator.clipboard.readText() : ''; }
-  catch (e) { /* clipboard blocked: fall back to manual paste */ }
-  if (text && text.trim()) {
-    showSmsBox(text);
-    applySms(text);
-  } else {
-    showSmsBox('');
-    $('#smsText').focus();
-    smsInfo('Paste the bank SMS into the box above (tap and hold, then Paste).', '');
-  }
-}
-
-$('#smsBtn').onclick = pasteSms;
 $('#smsToggle').onclick = async () => {
   if (!$('#smsText').hidden && !$('#smsText').value) { $('#smsText').hidden = true; smsInfo(''); return; }
   let text = '';
@@ -885,7 +959,11 @@ $('#saveCatBudgets').onclick = () => {
 };
 $('#currencySelect').onchange = (e) => {
   state.currency = e.target.value; fmtCache = {};
-  save(); renderAll();
+  save(); renderAll(); loadGold();
+};
+$('#showGold').onchange = (e) => {
+  state.showGold = e.target.checked;
+  save(); renderAll(); loadGold();
 };
 $('#addCatForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1214,6 +1292,8 @@ $('#clearAll').onclick = () => {
 
 /* ---------- Boot ---------- */
 renderAll();
+loadGold();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadGold(); });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', async () => {
     try {

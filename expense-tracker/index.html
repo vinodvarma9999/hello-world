@@ -53,9 +53,13 @@
         </div>
 
         <div class="sms-row">
-          <button class="sms-btn" id="smsBtn">📋 Paste SMS</button>
           <label class="sms-btn" for="inboxFile">📥 Import SMS inbox</label>
           <input type="file" id="inboxFile" accept=".txt,text/plain" hidden>
+        </div>
+
+        <div class="card gold-card" id="goldCard" hidden>
+          <div class="row-between"><h2>🪙 Gold rate</h2><button type="button" class="icon-btn small" id="goldRefresh" aria-label="Refresh gold rate">↻</button></div>
+          <div id="goldBody"></div>
         </div>
 
         <div class="card nudge" id="backupNudge" hidden>
@@ -210,9 +214,14 @@
           </details>
           <details class="howto">
             <summary>Just one SMS?</summary>
-            <p class="muted">In Messages, tap and hold the SMS → <b>Copy</b>, then tap <b>📋 Paste SMS</b> in Spendly.</p>
+            <p class="muted">In Messages, tap and hold the SMS → <b>Copy</b>. In Spendly, tap <b>+</b>, then <b>📋 Fill from bank SMS</b>.</p>
           </details>
           <p class="muted" id="lastImport"></p>
+        </div>
+        <div class="card">
+          <h2>Gold rate</h2>
+          <label class="check-row"><input type="checkbox" id="showGold"> Show today's and yesterday's gold rate on the dashboard</label>
+          <p class="muted small">The rate is downloaded from cdn.jsdelivr.net (a free public dataset) a few times a day. Only the date and currency are requested; none of your expenses are sent.</p>
         </div>
         <div class="card">
           <h2>Data</h2>
