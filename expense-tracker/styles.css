@@ -316,3 +316,15 @@ label.btn { display: inline-block; }
 
 .small-btn { padding: 6px 12px; font-size: 13px; }
 .small-btn:disabled { opacity: .6; }
+
+.gold-head { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.gold-btns { display: flex; gap: 6px; }
+.gold-btns [hidden] { display: none; }
+.gold-form { margin-top: 10px; padding: 10px; border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+.gold-form[hidden] { display: none; }
+.gold-form p { margin: 0; }
+.gold-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.gold-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.gold-form-grid label:first-child { grid-column: 1 / -1; }
+.tag { font-style: normal; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--line); color: var(--muted); margin-left: 2px; }
+.tag.ok { background: color-mix(in srgb, #16a34a 15%, transparent); color: #15803d; }

@@ -2,7 +2,7 @@
 
 /* ---------- Storage ---------- */
 const STORE_KEY = 'spendly.v1';
-const APP_VERSION = 9; // keep in step with VERSION in sw.js
+const APP_VERSION = 10; // keep in step with VERSION in sw.js
 
 const DEFAULT_CATEGORIES = [
   { id: 'food', name: 'Food', emoji: '🍔', color: '#f97316' },
@@ -41,7 +41,7 @@ function guessCurrency() {
 
 const DEFAULT_STATE = () => ({
   transactions: [], categories: defaultCategories(), budget: 0, catBudgets: {},
-  merchantMap: {}, merchantSub: {}, showGold: true, importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
+  merchantMap: {}, merchantSub: {}, showGold: true, goldCity: 'Hyderabad', goldLog: [], goldCal: null, importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
 });
 
 /* Cleans stored or restored data so a damaged or hand-edited file can't break the app. */
@@ -75,6 +75,11 @@ function normalize(s) {
     merchantMap: s.merchantMap && typeof s.merchantMap === 'object' ? s.merchantMap : {},
     merchantSub: s.merchantSub && typeof s.merchantSub === 'object' ? s.merchantSub : {},
     showGold: s.showGold !== false,
+    goldCity: typeof s.goldCity === 'string' && s.goldCity.trim() ? s.goldCity.trim().slice(0, 30) : 'Hyderabad',
+    goldLog: Array.isArray(s.goldLog) ? s.goldLog.filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && Number(e.k22) > 0)
+      .map((e) => ({ date: e.date, k22: Number(e.k22), ...(Number(e.k24) > 0 ? { k24: Number(e.k24) } : {}) })).slice(-400) : [],
+    goldCal: s.goldCal && Number(s.goldCal.factor) >= 0.9 && Number(s.goldCal.factor) <= 1.4 && /^\d{4}-\d{2}-\d{2}$/.test(s.goldCal.date)
+      ? { factor: Number(s.goldCal.factor), date: s.goldCal.date } : null,
     importedKeys: Array.isArray(s.importedKeys) ? s.importedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     dismissedKeys: Array.isArray(s.dismissedKeys) ? s.dismissedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     lastImportAt: Number(s.lastImportAt) || 0,
@@ -356,53 +361,136 @@ async function loadGold() {
     gold = { fetchedAt: Date.now(), cur, days };
     try { localStorage.setItem(GOLD_KEY, JSON.stringify(gold)); } catch (e) { /* keep in memory only */ }
     goldStatus = '';
+    if (state.goldLog.length && !state.goldCal && calibrateGold() === 'ok') save();
   } else goldStatus = 'error';
   renderDashboard();
 }
 
+/*
+ * City (e.g. Hyderabad) board rate for a date:
+ *  1. the rate the user entered for that date (exact, no internet involved), else
+ *  2. the international price for that date (or the latest earlier one) times a factor:
+ *     learned from the user's latest entry ("calibrated"), or 6% import duty + 3% GST until then.
+ */
+const DEFAULT_GOLD_FACTOR = 1.06 * 1.03;
+const inINR = () => state.currency === 'INR';
+function spotOn(date) {
+  if (!gold || gold.cur !== state.currency.toLowerCase()) return null;
+  const d = gold.days.find((x) => x.date <= date); // days are newest first
+  return d ? { date: d.date, g24: d.perOz / TROY_OUNCE_G } : null;
+}
+function goldOn(date) {
+  const e = inINR() && state.goldLog.find((x) => x.date === date);
+  if (e) return { date, k24: e.k24 || (e.k22 * 24) / 22, k22: e.k22, src: 'entered' };
+  const sp = spotOn(date);
+  if (!sp) return null;
+  const f = !inINR() ? 1 : state.goldCal ? state.goldCal.factor : DEFAULT_GOLD_FACTOR;
+  const k24 = sp.g24 * f;
+  return { date, k24, k22: (k24 * 22) / 24, src: !inINR() ? 'international' : state.goldCal ? 'calibrated' : 'estimate', from: sp.date };
+}
+// Learn the city factor from the newest entry that has an international price to compare with.
+function calibrateGold() {
+  if (!inINR()) return 'skip';
+  const entries = state.goldLog.slice().sort((a, b) => b.date.localeCompare(a.date));
+  for (const e of entries) {
+    const sp = spotOn(e.date);
+    if (!sp) continue;
+    const factor = (e.k24 || (e.k22 * 24) / 22) / sp.g24;
+    if (factor < 0.9 || factor > 1.4) continue; // far from the international price: probably a typo
+    state.goldCal = { factor, date: e.date };
+    return 'ok';
+  }
+  return state.goldLog.length && gold ? 'outlier' : 'no-price';
+}
+
 function goldSummary() {
-  if (!state.showGold || !gold || gold.cur !== state.currency.toLowerCase() || !gold.days.length) return null;
-  const [t, y] = gold.days;
-  const t24 = t.perOz / TROY_OUNCE_G, y24 = y ? y.perOz / TROY_OUNCE_G : 0;
-  return { t, y, t24, y24, diff: y ? t24 - y24 : 0, pct: y ? ((t24 - y24) / y24) * 100 : 0 };
+  if (!state.showGold) return null;
+  const t = goldOn(todayISO()), y = goldOn(isoDate(new Date(Date.now() - 864e5)));
+  if (!t) return null;
+  return { t, y, diff: y ? t.k22 - y.k22 : 0, pct: y ? ((t.k22 - y.k22) / y.k22) * 100 : 0 };
 }
 
 function renderGold() {
   const card = $('#goldCard');
   card.hidden = !state.showGold;
   if (!state.showGold) return;
-  const g = goldSummary();
+  const city = inINR() ? state.goldCity : '';
+  $('#goldTitle').textContent = city ? `🪙 Gold rate · ${city}` : '🪙 Gold rate';
+  $('#goldEnterBtn').hidden = !inINR();
   const btn = $('#goldRefresh');
   btn.disabled = goldStatus === 'loading';
   btn.textContent = goldStatus === 'loading' ? 'Fetching…' : '↻ Fetch rate';
+  const g = goldSummary();
+  const fetched = gold && gold.cur === state.currency.toLowerCase()
+    ? `${goldStatus === 'error' ? '⚠️ Couldn\'t fetch a newer international rate. ' : ''}International price fetched ${new Date(gold.fetchedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.` : '';
   if (!g) {
-    const other = gold && gold.days && gold.days.length && gold.cur !== state.currency.toLowerCase();
-    $('#goldBody').innerHTML = `<p class="muted small">${goldStatus === 'error'
-      ? 'Couldn\'t fetch the gold rate. Check your internet connection and tap Fetch rate again.'
-      : goldStatus === 'loading' ? 'Fetching the gold rate…'
-      : other ? `Tap <b>Fetch rate</b> to get the gold rate in ${esc(state.currency)}.`
-      : 'Tap <b>Fetch rate</b> to download today\'s and yesterday\'s gold rate.'}</p>`;
+    $('#goldBody').innerHTML = `<p class="muted small">${goldStatus === 'loading' ? 'Fetching the gold rate…'
+      : goldStatus === 'error' ? 'Couldn\'t fetch the gold rate. Check your internet connection and try again.'
+      : inINR() ? `Tap <b>✎ Enter rate</b> to type today's ${esc(city)} rate from your jeweller, or <b>↻ Fetch rate</b> for an estimate.`
+      : 'Tap <b>↻ Fetch rate</b> to download today\'s and yesterday\'s gold rate.'}</p>`;
     return;
   }
-  const yest = isoDate(new Date(Date.now() - 864e5));
-  const label = (d) => d.date === todayISO() ? 'Today' : d.date === yest ? 'Yesterday' : 'Previous day';
   const r = (v) => money(Math.round(v));
-  const row = (d, v24) => `<span class="gl">${d.date === g.t.date && d.date !== todayISO() && d.date !== yest ? 'Latest' : label(d)}<small>${fmtDay(d.date)}</small></span>
-    <span>${r(v24)}</span><span>${r(v24 * 22 / 24)}</span><span>${r(v24 * 10)}</span>`;
-  const change = g.y
-    ? `<div class="gold-change ${g.diff > 0 ? 'up' : g.diff < 0 ? 'down' : ''}">${g.diff > 0 ? '▲' : g.diff < 0 ? '▼' : '●'} ${r(Math.abs(g.diff))} per gram (${Math.abs(g.pct).toFixed(2)}%) vs ${fmtDay(g.y.date)}</div>` : '';
-  const india = state.currency === 'INR'
-    ? ` Jewellers in India charge more: with 6% import duty and 3% GST, 24K comes to about <b>${r(g.t24 * 1.06 * 1.03)}/g</b>, before making charges.` : '';
+  const tag = (x) => x.src === 'entered' ? '<em class="tag ok">entered</em>' : x.src === 'international' ? '' : '<em class="tag">approx.</em>';
+  const based = (x) => x.from && x.from !== x.date ? ` · ${fmtDay(x.from)} price` : '';
+  const row = (label, x) => `<span class="gl">${label}<small>${fmtDay(x.date)}${based(x)} ${tag(x)}</small></span>
+    <span>${r(x.k24)}</span><span>${r(x.k22)}</span><span>${r(x.k22 * 10)}</span>`;
+  const sameBase = g.y && g.t.src !== 'entered' && g.y.src !== 'entered' && g.t.from === g.y.from;
+  const change = !g.y ? '' : sameBase
+    ? `<div class="gold-change">● Today's international price isn't out yet, so today uses ${fmtDay(g.t.from)}'s price.</div>`
+    : Math.abs(g.diff) < 0.5 ? '<div class="gold-change">● About the same as yesterday</div>'
+    : `<div class="gold-change ${g.diff > 0 ? 'up' : 'down'}">${g.diff > 0 ? '▲' : '▼'} ${r(Math.abs(g.diff))} per gram for 22K (${Math.abs(g.pct).toFixed(2)}%) vs yesterday</div>`;
+  const how = !inINR() ? `International gold price converted to ${esc(state.currency)}, published once a day.`
+    : state.goldCal
+      ? `<b>approx.</b> = international price matched to the ${esc(city)} rate you entered on ${fmtDay(state.goldCal.date)}. Enter the board rate on any day for an exact figure.`
+      : `<b>approx.</b> = international price + 6% import duty + 3% GST. Enter today's rate from your jeweller once and Spendly will match ${esc(city)}'s rates from then on.`;
   $('#goldBody').innerHTML = `
     <div class="gold-grid">
-      <span></span><span class="gh">24K / g</span><span class="gh">22K / g</span><span class="gh">24K / 10 g</span>
-      ${row(g.t, g.t24)}
-      ${g.y ? row(g.y, g.y24) : ''}
+      <span></span><span class="gh">24K / g</span><span class="gh">22K / g</span><span class="gh">22K / 10 g</span>
+      ${row('Today', g.t)}
+      ${g.y ? row('Yesterday', g.y) : ''}
     </div>
     ${change}
-    <p class="muted small">International gold price converted to ${esc(state.currency)}, published once a day.${india}</p>
-    <p class="muted small">${goldStatus === 'error' ? '⚠️ Couldn\'t fetch a newer rate, showing the last one. ' : ''}Fetched ${new Date(gold.fetchedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.</p>`;
+    <p class="muted small">${how}</p>
+    ${fetched ? `<p class="muted small">${fetched}</p>` : ''}`;
 }
+
+/* Entering a city rate: stays on the phone, no internet involved. */
+$('#goldEnterBtn').onclick = () => {
+  const f = $('#goldForm');
+  f.hidden = !f.hidden;
+  if (!f.hidden) {
+    $('#goldDate').value = todayISO(); $('#goldDate').max = todayISO();
+    const e = state.goldLog.find((x) => x.date === todayISO());
+    $('#gold22').value = e ? e.k22 : ''; $('#gold24').value = e && e.k24 ? e.k24 : '';
+    $('#goldCityLabel').textContent = state.goldCity;
+    $('#gold22').focus();
+  }
+};
+$('#goldCancel').onclick = () => { $('#goldForm').hidden = true; };
+$('#goldForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const date = $('#goldDate').value;
+  const k22 = Math.round(parseFloat($('#gold22').value) * 100) / 100;
+  const k24 = Math.round(parseFloat($('#gold24').value) * 100) / 100;
+  if (!date || !(k22 > 0)) { toast('Enter the 22K rate per gram'); return; }
+  if (k22 > 100000) { toast('Enter the rate per gram, not per 10 g'); return; }
+  if (k24 > 0 && k24 < k22) { toast('The 24K rate should be higher than 22K'); return; }
+  // Sanity check against the international price for that day, to catch typos.
+  const sp = spotOn(date);
+  if (sp) {
+    const expect22 = (sp.g24 * (state.goldCal ? state.goldCal.factor : DEFAULT_GOLD_FACTOR) * 22) / 24;
+    if (Math.abs(k22 - expect22) / expect22 > 0.25 &&
+        !confirm(`₹${Math.round(k22).toLocaleString('en-IN')} looks far from the expected 22K rate (about ₹${Math.round(expect22).toLocaleString('en-IN')} per gram). Save anyway?`)) return;
+  }
+  state.goldLog = state.goldLog.filter((x) => x.date !== date).concat({ date, k22, ...(k24 > 0 ? { k24 } : {}) })
+    .sort((a, b) => a.date.localeCompare(b.date)).slice(-400);
+  const cal = calibrateGold();
+  save(); $('#goldForm').hidden = true; renderAll();
+  toast(cal === 'ok' ? `Saved. Estimates now match ${state.goldCity}.`
+    : cal === 'outlier' ? 'Saved, but it\'s far from the international price, so it isn\'t used for estimates.'
+    : 'Saved. Tap Fetch rate once to use it for estimates on other days.');
+});
 $('#goldRefresh').onclick = () => loadGold();
 
 /* ---------- Budget alerts & scrolling messages ---------- */
@@ -500,7 +588,11 @@ function tickerMessages(st) {
     }
   }
   const g = goldSummary();
-  if (g) msgs.push({ go: 'gold', level: g.diff > 0 ? '' : 'good', text: `🪙 Gold 24K: ${money(Math.round(g.t24))}/g${g.y ? ` (${g.diff >= 0 ? '▲' : '▼'} ${Math.abs(g.pct).toFixed(2)}% vs previous day)` : ''}` });
+  if (g) {
+    const where = inINR() ? ` in ${state.goldCity}` : '';
+    const moved = g.y && Math.abs(g.diff) >= 1 ? ` (${g.diff > 0 ? '▲' : '▼'} ${money(Math.round(Math.abs(g.diff)))} vs yesterday)` : '';
+    msgs.push({ go: 'gold', text: `🪙 Gold${where}: 22K ${money(Math.round(g.t.k22))}/g · 24K ${money(Math.round(g.t.k24))}/g${moved}` });
+  }
   const since = state.lastBackupAt ? Math.floor((Date.now() - state.lastBackupAt) / 864e5) : null;
   if (state.transactions.length >= 5 && (since === null || since >= 30)) {
     msgs.push({ go: 'backup', text: since === null ? '💾 No backup yet. Tap to back up' : `💾 Last backup ${since} days ago. Tap to back up` });
@@ -691,6 +783,11 @@ function renderSettings() {
     ? 'Last inbox import: ' + new Date(state.lastImportAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
     : '';
   $('#showGold').checked = state.showGold;
+  $('#goldCityInput').value = state.goldCity;
+  $('#goldCalNote').textContent = state.goldCal
+    ? `Estimates are matched to your ${state.goldCity} entry from ${fmtDay(state.goldCal.date)} (${state.goldLog.length} rate${state.goldLog.length === 1 ? '' : 's'} entered).`
+    : state.goldLog.length ? `${state.goldLog.length} rate${state.goldLog.length === 1 ? '' : 's'} entered. Fetch the international rate once to use them for estimates.`
+    : 'No rates entered yet.';
   $('#appVersion').textContent = `Spendly version ${APP_VERSION}`;
   $('#lastBackup').textContent = state.lastBackupAt
     ? 'Last backup: ' + new Date(state.lastBackupAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
@@ -968,6 +1065,15 @@ $('#saveCatBudgets').onclick = () => {
 $('#currencySelect').onchange = (e) => {
   state.currency = e.target.value; fmtCache = {};
   save(); renderAll();
+};
+$('#goldCityInput').addEventListener('change', (e) => {
+  state.goldCity = e.target.value.trim().slice(0, 30) || 'Hyderabad';
+  save(); renderAll();
+});
+$('#goldResetCal').onclick = () => {
+  if (!confirm('Forget your entered gold rates and the city calibration?')) return;
+  state.goldLog = []; state.goldCal = null;
+  save(); renderAll(); toast('Gold rate entries cleared');
 };
 $('#showGold').onchange = (e) => {
   state.showGold = e.target.checked;
