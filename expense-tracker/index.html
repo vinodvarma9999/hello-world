@@ -58,7 +58,7 @@
         </div>
 
         <div class="card gold-card" id="goldCard" hidden>
-          <div class="row-between"><h2>🪙 Gold rate</h2><button type="button" class="icon-btn small" id="goldRefresh" aria-label="Refresh gold rate">↻</button></div>
+          <div class="row-between"><h2>🪙 Gold rate</h2><button type="button" class="btn ghost small-btn" id="goldRefresh">↻ Fetch rate</button></div>
           <div id="goldBody"></div>
         </div>
 
@@ -221,7 +221,7 @@
         <div class="card">
           <h2>Gold rate</h2>
           <label class="check-row"><input type="checkbox" id="showGold"> Show today's and yesterday's gold rate on the dashboard</label>
-          <p class="muted small">The rate is downloaded from cdn.jsdelivr.net (a free public dataset) a few times a day. Only the date and currency are requested; none of your expenses are sent.</p>
+          <p class="muted small">Spendly downloads the rate from cdn.jsdelivr.net (a free public dataset) <b>only when you tap Fetch rate</b>. It's download-only: just the date is requested, with no cookies and without your app's address. Nothing is sent back, and none of your expenses ever leave the phone.</p>
         </div>
         <div class="card">
           <h2>Data</h2>

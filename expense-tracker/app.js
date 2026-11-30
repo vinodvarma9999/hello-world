@@ -316,7 +316,8 @@ function renderDashboard() {
 /* ---------- Gold rate ---------- */
 // Daily gold (XAU) price from the free fawazahmed0 currency-api, served via jsDelivr.
 // Each day is a separate, permanent file, so "today" and "the day before" are both real data.
-// Only the date and currency are requested; nothing about the user is sent.
+// Download only, and only when the user taps "Fetch rate": a plain GET with no cookies and no
+// referrer. Nothing is ever sent back.
 const GOLD_KEY = 'spendly.gold.v1';
 const TROY_OUNCE_G = 31.1034768;
 const goldUrls = (date) => [
@@ -330,7 +331,7 @@ try { gold = JSON.parse(localStorage.getItem(GOLD_KEY) || 'null'); } catch (e) {
 async function fetchGoldDay(date) {
   for (const url of goldUrls(date)) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', mode: 'cors' });
       if (r.ok) return await r.json();
       if (r.status === 404) return null; // that day isn't published (yet)
     } catch (e) { /* try the backup host */ }
@@ -338,11 +339,10 @@ async function fetchGoldDay(date) {
   return null;
 }
 
-async function loadGold(force) {
+// Runs only from the "Fetch rate" button.
+async function loadGold() {
   if (!state.showGold || goldStatus === 'loading') return;
   const cur = state.currency.toLowerCase();
-  const fresh = gold && gold.cur === cur && gold.days.length >= 2 && Date.now() - gold.fetchedAt < 3 * 36e5;
-  if (fresh && !force) return;
   goldStatus = 'loading'; renderGold();
   const days = [];
   // The newest file may still be yesterday's (it is published once a day), so walk back.
@@ -372,9 +372,16 @@ function renderGold() {
   card.hidden = !state.showGold;
   if (!state.showGold) return;
   const g = goldSummary();
+  const btn = $('#goldRefresh');
+  btn.disabled = goldStatus === 'loading';
+  btn.textContent = goldStatus === 'loading' ? 'Fetching…' : '↻ Fetch rate';
   if (!g) {
+    const other = gold && gold.days && gold.days.length && gold.cur !== state.currency.toLowerCase();
     $('#goldBody').innerHTML = `<p class="muted small">${goldStatus === 'error'
-      ? 'Couldn\'t load the gold rate. Check your internet connection, then tap ↻.' : 'Loading gold rate…'}</p>`;
+      ? 'Couldn\'t fetch the gold rate. Check your internet connection and tap Fetch rate again.'
+      : goldStatus === 'loading' ? 'Fetching the gold rate…'
+      : other ? `Tap <b>Fetch rate</b> to get the gold rate in ${esc(state.currency)}.`
+      : 'Tap <b>Fetch rate</b> to download today\'s and yesterday\'s gold rate.'}</p>`;
     return;
   }
   const yest = isoDate(new Date(Date.now() - 864e5));
@@ -393,9 +400,10 @@ function renderGold() {
       ${g.y ? row(g.y, g.y24) : ''}
     </div>
     ${change}
-    <p class="muted small">International gold price converted to ${esc(state.currency)}, updated once a day.${india}</p>`;
+    <p class="muted small">International gold price converted to ${esc(state.currency)}, published once a day.${india}</p>
+    <p class="muted small">${goldStatus === 'error' ? '⚠️ Couldn\'t fetch a newer rate, showing the last one. ' : ''}Fetched ${new Date(gold.fetchedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.</p>`;
 }
-$('#goldRefresh').onclick = () => loadGold(true);
+$('#goldRefresh').onclick = () => loadGold();
 
 /* ---------- Budget alerts & scrolling messages ---------- */
 const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
@@ -959,11 +967,11 @@ $('#saveCatBudgets').onclick = () => {
 };
 $('#currencySelect').onchange = (e) => {
   state.currency = e.target.value; fmtCache = {};
-  save(); renderAll(); loadGold();
+  save(); renderAll();
 };
 $('#showGold').onchange = (e) => {
   state.showGold = e.target.checked;
-  save(); renderAll(); loadGold();
+  save(); renderAll();
 };
 $('#addCatForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1292,8 +1300,6 @@ $('#clearAll').onclick = () => {
 
 /* ---------- Boot ---------- */
 renderAll();
-loadGold();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) loadGold(); });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', async () => {
     try {
