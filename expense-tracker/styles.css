@@ -180,7 +180,7 @@ input[type=color] { width: 44px; height: 44px; border: 0; padding: 0; background
 .cat-hint.over { color: var(--danger); font-weight: 600; }
 
 /* Bank SMS */
-.sms-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.sms-row { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 14px; }
 .sms-row .sms-btn { margin-bottom: 0; text-align: center; }
 .sms-btn { width: 100%; border: 1px dashed color-mix(in srgb, var(--primary) 55%, transparent); background: color-mix(in srgb, var(--primary) 8%, var(--card)); color: var(--primary); font-weight: 650; border-radius: 14px; padding: 12px; margin-bottom: 14px; cursor: pointer; }
 .sms-box { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
@@ -298,3 +298,25 @@ label.btn { display: inline-block; }
 .payee-list .cat-dot { width: 32px; height: 32px; }
 .payee-list .rank { color: var(--muted); font-weight: 700; font-size: 13px; text-align: center; }
 .payee-main .cb-track { margin-top: 5px; }
+
+/* Gold rate */
+.gold-card[hidden] { display: none; }
+.gold-card h2 { margin: 0; }
+.icon-btn.small { width: 30px; height: 30px; font-size: 16px; box-shadow: none; background: var(--bg); }
+.gold-grid { display: grid; grid-template-columns: auto 1fr 1fr 1fr; gap: 6px 10px; align-items: baseline; margin-top: 10px; font-size: 15px; font-weight: 650; }
+.gold-grid > span:not(.gl):not(.gh) { text-align: right; }
+.gold-grid .gh { text-align: right; font-size: 11px; color: var(--muted); font-weight: 600; }
+.gold-grid .gl { font-size: 13px; font-weight: 600; display: flex; flex-direction: column; }
+.gold-grid .gl small { font-size: 11px; color: var(--muted); font-weight: 400; }
+.gold-change { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.gold-change.up { color: #b45309; }
+.gold-change.down { color: #15803d; }
+.check-row { display: flex; gap: 10px; align-items: center; font-size: 14px; margin-bottom: 6px; }
+.check-row input { width: 20px; height: 20px; accent-color: var(--primary); }
+
+.small-btn { padding: 6px 12px; font-size: 13px; }
+.small-btn:disabled { opacity: .6; }
+
+.gold-head { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.gold-btns { display: flex; gap: 6px; }
+.gold-btns [hidden] { display: none; }

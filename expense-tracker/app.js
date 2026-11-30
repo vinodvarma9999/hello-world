@@ -2,7 +2,7 @@
 
 /* ---------- Storage ---------- */
 const STORE_KEY = 'spendly.v1';
-const APP_VERSION = 8; // keep in step with VERSION in sw.js
+const APP_VERSION = 10; // keep in step with VERSION in sw.js
 
 const DEFAULT_CATEGORIES = [
   { id: 'food', name: 'Food', emoji: '🍔', color: '#f97316' },
@@ -41,7 +41,7 @@ function guessCurrency() {
 
 const DEFAULT_STATE = () => ({
   transactions: [], categories: defaultCategories(), budget: 0, catBudgets: {},
-  merchantMap: {}, merchantSub: {}, importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
+  merchantMap: {}, merchantSub: {}, showGold: true, goldCity: 'Hyderabad', importedKeys: [], dismissedKeys: [], lastImportAt: 0, lastBackupAt: 0, currency: guessCurrency(),
 });
 
 /* Cleans stored or restored data so a damaged or hand-edited file can't break the app. */
@@ -74,6 +74,8 @@ function normalize(s) {
     catBudgets: s.catBudgets && typeof s.catBudgets === 'object' ? s.catBudgets : {},
     merchantMap: s.merchantMap && typeof s.merchantMap === 'object' ? s.merchantMap : {},
     merchantSub: s.merchantSub && typeof s.merchantSub === 'object' ? s.merchantSub : {},
+    showGold: s.showGold !== false,
+    goldCity: typeof s.goldCity === 'string' && s.goldCity.trim() ? s.goldCity.trim().slice(0, 30) : 'Hyderabad',
     importedKeys: Array.isArray(s.importedKeys) ? s.importedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     dismissedKeys: Array.isArray(s.dismissedKeys) ? s.dismissedKeys.filter((k) => typeof k === 'string' && /^[a-z0-9]{1,40}$/i.test(k)).slice(-10000) : [],
     lastImportAt: Number(s.lastImportAt) || 0,
@@ -309,7 +311,109 @@ function renderDashboard() {
   renderTicker(st);
   renderTrends();
   renderPayees();
+  renderGold();
 }
+
+/* ---------- Gold rate ---------- */
+// Daily gold (XAU) price from the free fawazahmed0 currency-api, served via jsDelivr.
+// Each day is a separate, permanent file, so "today" and "the day before" are both real data.
+// Download only, and only when the user taps "Fetch rate": a plain GET with no cookies and no
+// referrer. Nothing is ever sent back.
+const GOLD_KEY = 'spendly.gold.v1';
+const TROY_OUNCE_G = 31.1034768;
+const goldUrls = (date) => [
+  `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${date}/v1/currencies/xau.min.json`,
+  `https://${date}.currency-api.pages.dev/v1/currencies/xau.min.json`, // the project's backup host
+];
+let gold = null;      // { fetchedAt, cur, days: [{ date, perOz }] } newest first
+let goldStatus = '';  // '', 'loading' or 'error'
+try { gold = JSON.parse(localStorage.getItem(GOLD_KEY) || 'null'); } catch (e) { gold = null; }
+
+async function fetchGoldDay(date) {
+  for (const url of goldUrls(date)) {
+    try {
+      const r = await fetch(url, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', mode: 'cors' });
+      if (r.ok) return await r.json();
+      if (r.status === 404) return null; // that day isn't published (yet)
+    } catch (e) { /* try the backup host */ }
+  }
+  return null;
+}
+
+// Runs only from the "Fetch rate" button.
+async function loadGold() {
+  if (!state.showGold || goldStatus === 'loading') return;
+  const cur = state.currency.toLowerCase();
+  goldStatus = 'loading'; renderGold();
+  const days = [];
+  // The newest file may still be yesterday's (it is published once a day), so walk back.
+  for (let i = 0; i < 8 && days.length < 2; i++) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const j = await fetchGoldDay(isoDate(d));
+    const v = j && j.xau && Number(j.xau[cur]);
+    if (v > 0 && /^\d{4}-\d{2}-\d{2}$/.test(j.date) && !days.some((x) => x.date === j.date)) days.push({ date: j.date, perOz: v });
+  }
+  if (days.length) {
+    gold = { fetchedAt: Date.now(), cur, days };
+    try { localStorage.setItem(GOLD_KEY, JSON.stringify(gold)); } catch (e) { /* keep in memory only */ }
+    goldStatus = '';
+  } else goldStatus = 'error';
+  renderDashboard();
+}
+
+/*
+ * City (e.g. Hyderabad) rate, approximate: the international price plus 6% import duty and 3% GST,
+ * which is how Indian retail gold rates are built up. Shown for the two latest published days.
+ */
+const GOLD_FACTOR = 1.06 * 1.03;
+const inINR = () => state.currency === 'INR';
+function goldDay(d) {
+  const k24 = (d.perOz / TROY_OUNCE_G) * (inINR() ? GOLD_FACTOR : 1);
+  return { date: d.date, k24, k22: (k24 * 22) / 24 };
+}
+function goldSummary() {
+  if (!state.showGold || !gold || gold.cur !== state.currency.toLowerCase() || !gold.days.length) return null;
+  const t = goldDay(gold.days[0]), y = gold.days[1] ? goldDay(gold.days[1]) : null;
+  return { t, y, diff: y ? t.k22 - y.k22 : 0, pct: y ? ((t.k22 - y.k22) / y.k22) * 100 : 0 };
+}
+
+function renderGold() {
+  const card = $('#goldCard');
+  card.hidden = !state.showGold;
+  if (!state.showGold) return;
+  const city = inINR() ? state.goldCity : '';
+  $('#goldTitle').textContent = city ? `🪙 Gold rate · ${city}` : '🪙 Gold rate';
+  const btn = $('#goldRefresh');
+  btn.disabled = goldStatus === 'loading';
+  btn.textContent = goldStatus === 'loading' ? 'Fetching…' : '↻ Fetch rate';
+  const g = goldSummary();
+  if (!g) {
+    $('#goldBody').innerHTML = `<p class="muted small">${goldStatus === 'loading' ? 'Fetching the gold rate…'
+      : goldStatus === 'error' ? 'Couldn\'t fetch the gold rate. Check your internet connection and try again.'
+      : 'Tap <b>↻ Fetch rate</b> to download today\'s and yesterday\'s gold rate.'}</p>`;
+    return;
+  }
+  const r = (v) => money(Math.round(v));
+  const yest = isoDate(new Date(Date.now() - 864e5));
+  const label = (d, first) => d.date === todayISO() ? 'Today' : d.date === yest ? 'Yesterday' : first ? 'Latest' : 'Previous day';
+  const row = (x, first) => `<span class="gl">${label(x, first)}<small>${fmtDay(x.date)}</small></span>
+    <span>${r(x.k24)}</span><span>${r(x.k22)}</span><span>${r(x.k22 * 10)}</span>`;
+  const change = !g.y ? '' : Math.abs(g.diff) < 0.5 ? `<div class="gold-change">● About the same as ${fmtDay(g.y.date)}</div>`
+    : `<div class="gold-change ${g.diff > 0 ? 'up' : 'down'}">${g.diff > 0 ? '▲' : '▼'} ${r(Math.abs(g.diff))} per gram for 22K (${Math.abs(g.pct).toFixed(2)}%) vs ${fmtDay(g.y.date)}</div>`;
+  const how = inINR()
+    ? `<b>Approximate</b> ${esc(city)} rate: international gold price + 6% import duty + 3% GST, before making charges. Jewellers' board rates can differ a little. The price is published once a day, so in the morning the latest is usually yesterday's.`
+    : `International gold price converted to ${esc(state.currency)}, published once a day.`;
+  $('#goldBody').innerHTML = `
+    <div class="gold-grid">
+      <span></span><span class="gh">24K / g</span><span class="gh">22K / g</span><span class="gh">22K / 10 g</span>
+      ${row(g.t, true)}
+      ${g.y ? row(g.y, false) : ''}
+    </div>
+    ${change}
+    <p class="muted small">${how}</p>
+    <p class="muted small">${goldStatus === 'error' ? '⚠️ Couldn\'t fetch a newer rate, showing the last one. ' : ''}Fetched ${new Date(gold.fetchedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.</p>`;
+}
+$('#goldRefresh').onclick = () => loadGold();
 
 /* ---------- Budget alerts & scrolling messages ---------- */
 const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
@@ -405,6 +509,12 @@ function tickerMessages(st) {
         : `🎉 ${better.c.name} is ${Math.round((1 - better.cur / better.prev) * 100)}% lower than last month${st.current ? ' so far' : ''}` });
     }
   }
+  const g = goldSummary();
+  if (g) {
+    const where = inINR() ? ` in ${state.goldCity}` : '';
+    const moved = g.y && Math.abs(g.diff) >= 1 ? ` (${g.diff > 0 ? '▲' : '▼'} ${money(Math.round(Math.abs(g.diff)))} vs ${fmtDay(g.y.date)})` : '';
+    msgs.push({ go: 'gold', text: `🪙 Gold${where} (approx.): 22K ${money(Math.round(g.t.k22))}/g · 24K ${money(Math.round(g.t.k24))}/g${moved}` });
+  }
   const since = state.lastBackupAt ? Math.floor((Date.now() - state.lastBackupAt) / 864e5) : null;
   if (state.transactions.length >= 5 && (since === null || since >= 30)) {
     msgs.push({ go: 'backup', text: since === null ? '💾 No backup yet. Tap to back up' : `💾 Last backup ${since} days ago. Tap to back up` });
@@ -449,6 +559,7 @@ $('#ticker').addEventListener('click', (e) => {
   if (m.go === 'budgets') showBudgets();
   else if (m.go === 'payees') { payeeRange = 'month'; setDash('payees'); }
   else if (m.go === 'backup') backup();
+  else if (m.go === 'gold') $('#goldCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
   else if (m.go.startsWith('tx:')) openSheet(state.transactions.find((t) => t.id === m.go.slice(3)));
 });
 
@@ -593,6 +704,9 @@ function renderSettings() {
   $('#lastImport').textContent = state.lastImportAt
     ? 'Last inbox import: ' + new Date(state.lastImportAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
     : '';
+  $('#showGold').checked = state.showGold;
+  $('#goldCityInput').value = state.goldCity;
+
   $('#appVersion').textContent = `Spendly version ${APP_VERSION}`;
   $('#lastBackup').textContent = state.lastBackupAt
     ? 'Last backup: ' + new Date(state.lastBackupAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
@@ -763,22 +877,6 @@ function showSmsBox(text) {
   if (text != null) $('#smsText').value = text;
 }
 
-async function pasteSms() {
-  openSheet(null);
-  let text = '';
-  try { text = navigator.clipboard && navigator.clipboard.readText ? await navigator.clipboard.readText() : ''; }
-  catch (e) { /* clipboard blocked: fall back to manual paste */ }
-  if (text && text.trim()) {
-    showSmsBox(text);
-    applySms(text);
-  } else {
-    showSmsBox('');
-    $('#smsText').focus();
-    smsInfo('Paste the bank SMS into the box above (tap and hold, then Paste).', '');
-  }
-}
-
-$('#smsBtn').onclick = pasteSms;
 $('#smsToggle').onclick = async () => {
   if (!$('#smsText').hidden && !$('#smsText').value) { $('#smsText').hidden = true; smsInfo(''); return; }
   let text = '';
@@ -885,6 +983,14 @@ $('#saveCatBudgets').onclick = () => {
 };
 $('#currencySelect').onchange = (e) => {
   state.currency = e.target.value; fmtCache = {};
+  save(); renderAll();
+};
+$('#goldCityInput').addEventListener('change', (e) => {
+  state.goldCity = e.target.value.trim().slice(0, 30) || 'Hyderabad';
+  save(); renderAll();
+});
+$('#showGold').onchange = (e) => {
+  state.showGold = e.target.checked;
   save(); renderAll();
 };
 $('#addCatForm').addEventListener('submit', (e) => {
