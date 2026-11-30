@@ -223,7 +223,9 @@
           <h2>Gold rate</h2>
           <label class="check-row"><input type="checkbox" id="showGold"> Show today's and yesterday's gold rate on the dashboard</label>
           <div class="field-row"><label class="muted small" for="goldCityInput" style="flex:none">City</label><input type="text" id="goldCityInput" maxlength="30" placeholder="Hyderabad"></div>
-          <p class="muted small">The rate shown is approximate: international price + 6% import duty + 3% GST.</p>
+          <div class="field-row"><label class="muted small" for="goldDutyInput" style="flex:none">Import duty %</label><input type="number" inputmode="decimal" min="0" max="50" step="any" id="goldDutyInput"></div>
+          <label class="check-row"><input type="checkbox" id="goldGstInput"> Include 3% GST</label>
+          <p class="muted small">The rate shown is approximate: international price + import duty (+ GST if ticked). India's duty is 15% (10% customs + 5% AIDC) since May 2026; change it here if the government changes it. Most rate websites quote without GST.</p>
           <p class="muted small">Spendly downloads the international rate from cdn.jsdelivr.net (a free public dataset) <b>only when you tap Fetch rate</b>. It's download-only: just the date is requested, with no cookies and without your app's address. Nothing is sent back, and none of your expenses ever leave the phone.</p>
         </div>
         <div class="card">
